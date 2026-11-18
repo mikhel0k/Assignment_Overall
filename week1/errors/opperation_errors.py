@@ -4,3 +4,11 @@ class InvalidOperationError(Exception):
 
 class InsufficientFundsError(Exception):
     pass
+
+
+class ZeroPercentInterestRate(Exception):
+    pass
+
+
+class InvestmentTypeIsMissing(Exception):
+    pass

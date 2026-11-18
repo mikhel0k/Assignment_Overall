@@ -1,25 +1,23 @@
 from math import isfinite
-from uuid import uuid4
 
-from enums.account_currency import AccountCurrency
-from enums.account_statuses import AccountStatuses
+from enums import AccountCurrency, AccountStatuses
 from errors.account_errors import AccountFrozenError, AccountClosedError
 from errors.opperation_errors import InvalidOperationError, InsufficientFundsError
 from models.abstract_account import AbstractAccount
-from models.client import Client
 
 
 class BankAccount(AbstractAccount):
     currency: AccountCurrency
+    MAX_DEPOSIT = 100_000
+    MAX_WITHDRAWAL = 50_000
+    MAX_OVERDRAFT = 0
+    COMMISSION_SIZE = 3
 
     def __str__(self):
         return f"тип счета: {self.__class__.__name__}\n{self.client}  номер: *{self.id[-4:]}\n{self.status.value} {self.balance}({self.currency.value})"
 
     def __init__(self, name, surname, email, phone, password, passport, currency: AccountCurrency = AccountCurrency.USD):
-        self.id = uuid4().hex[:8]
-        self.client = Client(name, surname, email, phone, password, passport)
-        self._balance = 0
-        self.status = AccountStatuses.active
+        super().__init__(name, surname, email, phone, password, passport)
         if currency in AccountCurrency:
             self.currency = currency
         else:
@@ -42,11 +40,13 @@ class BankAccount(AbstractAccount):
 
     def deposit(self, amount):
         self._validate_bank_operation(amount)
+        if amount > self.MAX_DEPOSIT:
+            raise InsufficientFundsError
         self._balance += amount
 
     def withdraw(self, amount):
         self._validate_bank_operation(amount)
-        if self.balance < amount:
+        if amount > self.MAX_WITHDRAWAL or (self.balance + self.MAX_OVERDRAFT) < amount:
             raise InsufficientFundsError
         else:
             self._balance -= amount
