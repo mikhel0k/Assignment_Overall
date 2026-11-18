@@ -3,14 +3,11 @@ from .bank_account import BankAccount
 
 
 class SavingsAccount(BankAccount):
-    min_balance: float
-    monthly_yield_rate: float
-
     def __str__(self):
         return super().__str__() +f"\nминимальный баланс: {self.min_balance} доходность: {self.monthly_yield_rate*100}%"
 
-    def __init__(self, name, surname, email, phone, password, passport, currency, min_balance, monthly_yield_rate):
-        super().__init__(name, surname, email, phone, password, passport, currency)
+    def __init__(self, client, currency, min_balance, monthly_yield_rate):
+        super().__init__(client, currency)
         if min_balance >= 0:
             self.min_balance = min_balance
         else:

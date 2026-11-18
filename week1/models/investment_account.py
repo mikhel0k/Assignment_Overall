@@ -3,10 +3,8 @@ from .bank_account import BankAccount
 
 
 class InvestmentAccount(BankAccount):
-    investment_portfolio: dict
-
-    def __init__(self, name, surname, email, phone, password, passport, currency):
-        super().__init__(name, surname, email, phone, password, passport, currency)
+    def __init__(self, client, currency):
+        super().__init__(client, currency)
         self.investment_portfolio = {"stocks": 0., "bonds": 0., "etf": 0.}
 
     def __str__(self):

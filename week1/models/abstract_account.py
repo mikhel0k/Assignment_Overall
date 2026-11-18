@@ -6,14 +6,10 @@ from models.client import Client
 
 
 class AbstractAccount(ABC):
-    id: str
-    client: Client
-    _balance: float
-    status: AccountStatuses = AccountStatuses.active
-
-    def __init__(self, name, surname, email, phone, password, passport):
+    def __init__(self, client):
         self.id = uuid4().hex[:8]
-        self.client = Client(name, surname, email, phone, password, passport)
+        self.client = client
+        self.client.add_account(self)
         self._balance = 0
         self.status = AccountStatuses.active
 

@@ -1,5 +1,6 @@
 from .account_errors import AccountClosedError, AccountFrozenError
 from .opperation_errors import InsufficientFundsError, InvalidOperationError, ZeroPercentInterestRate, InvestmentTypeIsMissing
+from .client_errors import ClientNotRegistered, NotValidAccount
 
 
 __all__ = [
@@ -8,5 +9,7 @@ __all__ = [
     'InsufficientFundsError',
     'InvalidOperationError',
     'ZeroPercentInterestRate',
-    'InvestmentTypeIsMissing'
+    'InvestmentTypeIsMissing',
+    'ClientNotRegistered',
+    'NotValidAccount',
 ]

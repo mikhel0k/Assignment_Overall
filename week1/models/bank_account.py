@@ -1,3 +1,4 @@
+from datetime import datetime, time
 from math import isfinite
 
 from enums import AccountCurrency, AccountStatuses
@@ -16,8 +17,8 @@ class BankAccount(AbstractAccount):
     def __str__(self):
         return f"тип счета: {self.__class__.__name__}\n{self.client}  номер: *{self.id[-4:]}\n{self.status.value} {self.balance}({self.currency.value})"
 
-    def __init__(self, name, surname, email, phone, password, passport, currency: AccountCurrency = AccountCurrency.USD):
-        super().__init__(name, surname, email, phone, password, passport)
+    def __init__(self, client, currency: AccountCurrency = AccountCurrency.USD):
+        super().__init__(client)
         if currency in AccountCurrency:
             self.currency = currency
         else:
@@ -30,6 +31,9 @@ class BankAccount(AbstractAccount):
             raise AccountClosedError
 
     def _validate_bank_operation(self, amount):
+        current_time = datetime.now().time()
+        if time(0, 0) <= current_time < time(5, 0):
+            raise InvalidOperationError("Операции запрещены с 00:00 до 05:00")
         self._is_active()
         if (
             type(amount) not in (int, float)
@@ -53,3 +57,9 @@ class BankAccount(AbstractAccount):
 
     def get_account_info(self):
         print(self)
+
+    def change_status(self, status):
+        if status in AccountStatuses:
+            self.status = status
+        else:
+            raise InvalidOperationError
