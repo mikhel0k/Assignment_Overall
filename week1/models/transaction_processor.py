@@ -1,7 +1,9 @@
 from datetime import datetime
 
-from enums import TransactionStatuses
-from errors import InvalidOperationError
+from enums import AuditLevels, RiskLevels, TransactionStatuses
+from errors import InvalidOperationError, RiskBlockedError
+from models.audit_log import AuditLog
+from models.risk_analyzer import RiskAnalyzer
 
 
 class TransactionProcessor:
@@ -11,6 +13,8 @@ class TransactionProcessor:
         exchange_rates=None,
         external_fee_rate=0.01,
         max_retries=2,
+        audit_log=None,
+        risk_analyzer=None,
     ):
         self.bank = bank
         self.exchange_rates = exchange_rates or {
@@ -22,6 +26,8 @@ class TransactionProcessor:
         }
         self.external_fee_rate = external_fee_rate
         self.max_retries = max_retries
+        self.audit_log = audit_log or AuditLog()
+        self.risk_analyzer = risk_analyzer or RiskAnalyzer()
         self.transactions = []
         self.errors = []
         self.balance_history = []
@@ -49,6 +55,13 @@ class TransactionProcessor:
         transaction.status = TransactionStatuses.failed
         transaction.reason_for_refusal = str(error) or type(error).__name__
         transaction.completed_at = datetime.now()
+        self.audit_log.log(
+            AuditLevels.error,
+            "transaction_failed",
+            transaction.reason_for_refusal,
+            transaction=transaction,
+            client=transaction.sender.client,
+        )
 
     def _execute(self, transaction):
         sender = transaction.sender
@@ -60,7 +73,27 @@ class TransactionProcessor:
         if sender.currency != transaction.currency:
             raise InvalidOperationError("Валюта транзакции должна совпадать с валютой отправителя")
 
-        external = self.bank is not None and recipient not in self.bank.accounts
+        risk = self.risk_analyzer.analyze(transaction, self.transactions)
+        transaction.risk_level = risk["level"].value
+        transaction.risk_reasons = risk["reasons"]
+        risk_level = {
+            RiskLevels.low: AuditLevels.info,
+            RiskLevels.medium: AuditLevels.warning,
+            RiskLevels.high: AuditLevels.critical,
+        }[risk["level"]]
+        self.audit_log.log(
+            risk_level,
+            "risk_analysis",
+            ", ".join(risk["reasons"]) or "подозрительных признаков нет",
+            transaction=transaction,
+            client=sender.client,
+        )
+        if risk["blocked"]:
+            raise RiskBlockedError("Транзакция заблокирована из-за высокого риска")
+
+        external = self.bank is not None and (
+            sender not in self.bank.accounts or recipient not in self.bank.accounts
+        )
         transaction.fee = round(transaction.amount * self.external_fee_rate, 2) if external else 0
         received_amount = transaction.amount - transaction.fee
         if received_amount <= 0:
@@ -91,6 +124,12 @@ class TransactionProcessor:
 
         transaction.status = TransactionStatuses.processing
         transaction.started_at = transaction.started_at or datetime.now()
+        self.audit_log.log(
+            AuditLevels.info,
+            "transaction_started",
+            transaction=transaction,
+            client=transaction.sender.client,
+        )
         max_attempts = self.max_retries + 1
 
         for attempt in range(1, max_attempts + 1):
@@ -100,12 +139,38 @@ class TransactionProcessor:
                 transaction.status = TransactionStatuses.completed
                 transaction.reason_for_refusal = None
                 transaction.completed_at = datetime.now()
+                self.audit_log.log(
+                    AuditLevels.info,
+                    "transaction_completed",
+                    transaction=transaction,
+                    client=transaction.sender.client,
+                )
                 return transaction
             except (TimeoutError, ConnectionError) as error:
                 self._record_error(transaction, error, attempt)
+                self.audit_log.log(
+                    AuditLevels.warning,
+                    "transaction_retry",
+                    f"Попытка {attempt}: {error}",
+                    transaction=transaction,
+                    client=transaction.sender.client,
+                )
                 if attempt < max_attempts:
                     continue
                 self._fail(transaction, error)
+                return transaction
+            except RiskBlockedError as error:
+                self._record_error(transaction, error, attempt)
+                transaction.status = TransactionStatuses.blocked
+                transaction.reason_for_refusal = str(error)
+                transaction.completed_at = datetime.now()
+                self.audit_log.log(
+                    AuditLevels.critical,
+                    "transaction_blocked",
+                    transaction.reason_for_refusal,
+                    transaction=transaction,
+                    client=transaction.sender.client,
+                )
                 return transaction
             except Exception as error:
                 self._record_error(transaction, error, attempt)

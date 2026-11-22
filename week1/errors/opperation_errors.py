@@ -12,3 +12,7 @@ class ZeroPercentInterestRate(Exception):
 
 class InvestmentTypeIsMissing(Exception):
     pass
+
+
+class RiskBlockedError(Exception):
+    pass

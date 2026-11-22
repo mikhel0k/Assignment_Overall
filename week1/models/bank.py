@@ -3,6 +3,7 @@ from datetime import datetime, time
 from enums import AccountStatuses, ClientStatuses
 from errors import *
 from errors.client_errors import AuthorizationError, FreezeAccount
+from enums import TransactionStatuses
 
 
 class Bank:
@@ -89,3 +90,19 @@ class Bank:
             clients[client.id] = self.get_total_balance(client)
         clients = sorted(clients.items(), key=lambda x: x[1], reverse=True)
         return clients
+
+    def process_transaction_queue(self, queue, processor):
+        self._check_time()
+        if processor.bank is not None and processor.bank is not self:
+            raise InvalidOperationError("Процессор уже подключён к другому банку")
+        processor.bank = self
+        for transaction in queue.transactions:
+            if transaction.status == TransactionStatuses.queued:
+                processor.audit_log.log(
+                    "info",
+                    "transaction_queued",
+                    f"Приоритет: {transaction.priority}",
+                    transaction=transaction,
+                    client=transaction.sender.client,
+                )
+        return processor.process_queue(queue)
