@@ -1,0 +1,122 @@
+from datetime import datetime
+
+from enums import TransactionStatuses
+from errors import InvalidOperationError
+
+
+class TransactionProcessor:
+    def __init__(
+        self,
+        bank=None,
+        exchange_rates=None,
+        external_fee_rate=0.01,
+        max_retries=2,
+    ):
+        self.bank = bank
+        self.exchange_rates = exchange_rates or {
+            "RUB": 1.0,
+            "USD": 90.0,
+            "EUR": 100.0,
+            "KZT": 0.19,
+            "CNY": 12.5,
+        }
+        self.external_fee_rate = external_fee_rate
+        self.max_retries = max_retries
+        self.transactions = []
+        self.errors = []
+        self.balance_history = []
+
+    def _currency_code(self, currency):
+        return currency.value if hasattr(currency, "value") else str(currency)
+
+    def _convert(self, amount, from_currency, to_currency):
+        from_code = self._currency_code(from_currency)
+        to_code = self._currency_code(to_currency)
+        if from_code not in self.exchange_rates or to_code not in self.exchange_rates:
+            raise InvalidOperationError("Неизвестная валюта для конвертации")
+        amount_in_rubles = amount * self.exchange_rates[from_code]
+        return round(amount_in_rubles / self.exchange_rates[to_code], 2)
+
+    def _record_error(self, transaction, error, attempt):
+        self.errors.append({
+            "time": datetime.now(),
+            "transaction_id": transaction.id,
+            "attempt": attempt,
+            "error": str(error) or type(error).__name__,
+        })
+
+    def _fail(self, transaction, error):
+        transaction.status = TransactionStatuses.failed
+        transaction.reason_for_refusal = str(error) or type(error).__name__
+        transaction.completed_at = datetime.now()
+
+    def _execute(self, transaction):
+        sender = transaction.sender
+        recipient = transaction.recipient
+        if transaction.transaction_type != "transfer":
+            raise InvalidOperationError("Поддерживаются только переводы между счетами")
+        if sender is recipient:
+            raise InvalidOperationError("Нельзя перевести деньги на тот же счёт")
+        if sender.currency != transaction.currency:
+            raise InvalidOperationError("Валюта транзакции должна совпадать с валютой отправителя")
+
+        external = self.bank is not None and recipient not in self.bank.accounts
+        transaction.fee = round(transaction.amount * self.external_fee_rate, 2) if external else 0
+        received_amount = transaction.amount - transaction.fee
+        if received_amount <= 0:
+            raise InvalidOperationError("Комиссия превышает сумму перевода")
+        received_amount = self._convert(received_amount, sender.currency, recipient.currency)
+
+        sender_balance = sender.balance
+        recipient_balance = recipient.balance
+        try:
+            sender.withdraw(transaction.amount)
+            recipient.deposit(received_amount)
+        except Exception:
+            sender._balance = sender_balance
+            recipient._balance = recipient_balance
+            raise
+
+        self.balance_history.append({
+            "time": datetime.now(),
+            "sender_id": sender.id,
+            "recipient_id": recipient.id,
+            "sender_balance": sender.balance,
+            "recipient_balance": recipient.balance,
+        })
+
+    def process_transaction(self, transaction):
+        if transaction not in self.transactions:
+            self.transactions.append(transaction)
+
+        transaction.status = TransactionStatuses.processing
+        transaction.started_at = transaction.started_at or datetime.now()
+        max_attempts = self.max_retries + 1
+
+        for attempt in range(1, max_attempts + 1):
+            transaction.attempts = attempt
+            try:
+                self._execute(transaction)
+                transaction.status = TransactionStatuses.completed
+                transaction.reason_for_refusal = None
+                transaction.completed_at = datetime.now()
+                return transaction
+            except (TimeoutError, ConnectionError) as error:
+                self._record_error(transaction, error, attempt)
+                if attempt < max_attempts:
+                    continue
+                self._fail(transaction, error)
+                return transaction
+            except Exception as error:
+                self._record_error(transaction, error, attempt)
+                self._fail(transaction, error)
+                return transaction
+
+    def process_queue(self, queue, current_time=None):
+        processed = []
+        while True:
+            transaction = queue.next_transaction(current_time)
+            if transaction is None:
+                return processed
+            processed.append(self.process_transaction(transaction))
+
