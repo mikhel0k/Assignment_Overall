@@ -4,6 +4,8 @@ from enums import AccountCurrency, TransactionStatuses
 from models.bank import Bank
 from models.bank_account import BankAccount
 from models.client import Client
+from models.premium_account import PremiumAccount
+from models.risk_analyzer import RiskAnalyzer
 from models.transaction import Transaction
 from models.transaction_processor import TransactionProcessor
 from models.transaction_queue import TransactionQueue
@@ -54,6 +56,11 @@ cancelled = delayed_queue.cancel(delayed_transaction.id)
 processor = DemoTransactionProcessor(
     bank,
     retry_transaction_id=transactions[0].id,
+    risk_analyzer=RiskAnalyzer(
+        large_amount=1_000_000,
+        high_amount=1_000_000,
+        frequent_limit=100,
+    ),
 )
 completed = processor.process_queue(queue)
 
@@ -67,3 +74,21 @@ print("Отложена и не взята раньше времени:", delaye
 print("Отложенная транзакция отменена:", cancelled.status == TransactionStatuses.cancelled)
 for transaction in completed:
     print(transaction.id, transaction.status.value, transaction.reason_for_refusal or "успешно")
+
+premium_sender = bank.open_account(
+    sender_client, PremiumAccount, currency=AccountCurrency.RUB
+)
+premium_sender.deposit(50)
+premium_sender.withdraw(151)
+balance_before_transfer = premium_sender.balance
+overdraft_transaction = Transaction(
+    "transfer", 100, AccountCurrency.RUB, premium_sender, recipient
+)
+overdraft_result = processor.process_transaction(overdraft_transaction)
+print(
+    "Премиум-перевод при отрицательном балансе:",
+    overdraft_result.status.value,
+    balance_before_transfer,
+    "->",
+    premium_sender.balance,
+)

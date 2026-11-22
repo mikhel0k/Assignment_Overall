@@ -60,5 +60,3 @@ class TransactionQueue:
                 transaction.reason_for_refusal = "Транзакция отменена"
                 return transaction
         return None
-
-

@@ -1,11 +1,13 @@
 from collections import Counter
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from enums import AccountCurrency
 from models.bank import Bank
 from models.bank_account import BankAccount
 from models.client import Client
 from models.premium_account import PremiumAccount
+from models.report_builder import ReportBuilder
 from models.transaction import Transaction
 from models.transaction_processor import TransactionProcessor
 from models.transaction_queue import TransactionQueue
@@ -94,6 +96,9 @@ print("Ошибок обработки:", len(processor.errors))
 print("Причины ошибок:", dict(Counter(error["error"] for error in processor.errors)))
 print("Событий в журнале:", len(processor.audit_log.entries))
 print("Всего подозрительных транзакций:", len(processor.risk_analyzer.get_suspicious_transactions()))
+print("Факторы риска:", dict(Counter(
+    reason for transaction in processed for reason in transaction.risk_reasons
+)))
 
 print("\nСчета первого клиента:")
 for account in bank.search_accounts(clients[0]):
@@ -140,3 +145,31 @@ print("\nСобытия очереди:", len(processor.audit_log.filter(action=
 print("События исполнения:", len(processor.audit_log.filter(action="transaction_completed")))
 print("События отказа:", len(processor.audit_log.filter(action="transaction_failed")))
 print("События блокировки:", len(processor.audit_log.filter(action="transaction_blocked")))
+
+report_builder = ReportBuilder(processor.exchange_rates)
+bank_report = report_builder.build_bank_report(bank, processor)
+client_report = report_builder.build_client_report(clients[0], processor.transactions)
+risk_report = report_builder.build_risk_report(processor.transactions, processor.audit_log)
+output_directory = Path(__file__).resolve().parent / "output"
+
+text_report = report_builder.build_text_report({
+    "total_balance_rub": bank_report["total_balance_rub"],
+    "transaction_statistics": bank_report["transaction_statistics"],
+    "top_clients": bank_report["top_clients"],
+})
+(output_directory / "bank_report.txt").parent.mkdir(parents=True, exist_ok=True)
+(output_directory / "bank_report.txt").write_text(text_report, encoding="utf-8")
+report_builder.export_to_json(bank_report, output_directory / "bank_report.json")
+report_builder.export_to_json(client_report, output_directory / "client_report.json")
+report_builder.export_to_json(risk_report, output_directory / "risk_report.json")
+report_builder.export_to_csv(
+    {"transactions": bank_report["transactions"]},
+    output_directory / "transactions.csv",
+)
+processor.audit_log.save_to_file(output_directory / "audit_log.json")
+chart_paths = report_builder.save_charts(bank_report, output_directory / "charts")
+
+print("\nТекстовый отчёт:")
+print(text_report)
+print("\nОтчёты сохранены в:", output_directory)
+print("Графики:", ", ".join(path.name for path in chart_paths))

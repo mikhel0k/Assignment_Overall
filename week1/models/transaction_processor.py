@@ -3,6 +3,7 @@ from datetime import datetime
 from enums import AuditLevels, RiskLevels, TransactionStatuses
 from errors import InvalidOperationError, RiskBlockedError
 from models.audit_log import AuditLog
+from models.exchange_rates import DEFAULT_EXCHANGE_RATES
 from models.risk_analyzer import RiskAnalyzer
 
 
@@ -17,13 +18,7 @@ class TransactionProcessor:
         risk_analyzer=None,
     ):
         self.bank = bank
-        self.exchange_rates = exchange_rates or {
-            "RUB": 1.0,
-            "USD": 90.0,
-            "EUR": 100.0,
-            "KZT": 0.19,
-            "CNY": 12.5,
-        }
+        self.exchange_rates = dict(exchange_rates or DEFAULT_EXCHANGE_RATES)
         self.external_fee_rate = external_fee_rate
         self.max_retries = max_retries
         self.audit_log = audit_log or AuditLog()
@@ -110,13 +105,19 @@ class TransactionProcessor:
             recipient._balance = recipient_balance
             raise
 
-        self.balance_history.append({
+        balance_snapshot = {
             "time": datetime.now(),
             "sender_id": sender.id,
             "recipient_id": recipient.id,
             "sender_balance": sender.balance,
             "recipient_balance": recipient.balance,
-        })
+        }
+        if self.bank is not None:
+            balance_snapshot["bank_balance_rub"] = round(sum(
+                account.balance * self.exchange_rates[self._currency_code(account.currency)]
+                for account in self.bank.accounts
+            ), 2)
+        self.balance_history.append(balance_snapshot)
 
     def process_transaction(self, transaction):
         if transaction not in self.transactions:
@@ -184,4 +185,3 @@ class TransactionProcessor:
             if transaction is None:
                 return processed
             processed.append(self.process_transaction(transaction))
-
